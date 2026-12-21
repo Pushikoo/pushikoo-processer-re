@@ -1,6 +1,9 @@
+import json
+from pathlib import Path
+
 import pytest
 from jsonschema import Draft202012Validator
-from pushikoo_sdk.markdown import escape, to_html, to_text
+from pushikoo_sdk.markdown import Image, escape, split_images, to_html, to_text
 from pushikoo_sdk.testing import plugin_client
 
 from pushikoo_processer_re import RegexProcesser
@@ -12,6 +15,9 @@ COMMON = {
     ]
 }
 MESSAGE = {"source_id": "post", "ts": "2026-12-21T12:00:00Z"}
+GOLDEN = json.loads(
+    (Path(__file__).parent / "fixtures" / "parity.json").read_text(encoding="utf-8")
+)
 
 
 @pytest.fixture
@@ -34,6 +40,44 @@ def replace(find, replacement):
     return {"find": find, "process": {"type": "replace", "replace": replacement}}
 
 
+def struct_markdown(struct):
+    parts = []
+    for item in struct["content"]:
+        if item["type"] in ("text", "title"):
+            text = escape(item["text"])
+            if item.get("bold"):
+                text = f"**{text}**"
+            if item.get("italic"):
+                text = f"*{text}*"
+            parts.append(text)
+        elif item["type"] == "image":
+            parts.append(f"![{escape(item.get('alt', ''))}]({item['source']})")
+        elif item["type"] == "url":
+            title = struct_markdown({"content": [item["title"]]})
+            parts.append(f"[{title}]({item['source']})")
+        else:
+            raise AssertionError(f"unknown legacy Struct element: {item['type']}")
+    return "".join(parts)
+
+
+def image_sources(markdown):
+    return [part.src for part in split_images(markdown) if isinstance(part, Image)]
+
+
+@pytest.mark.parametrize("case", GOLDEN, ids=lambda case: case["message_identifier"])
+async def test_real_message_and_flowitem_parity(plugin, case):
+    before = struct_markdown(case["message_content"])
+    expected = struct_markdown(case["flowitem_content"])
+    result = await process(plugin, COMMON, before)
+
+    if case["old_status"] == "dropped":
+        assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
+    else:
+        assert result["result"] == "message"
+        assert result["message"]["body"] == expected
+        assert image_sources(result["message"]["body"]) == image_sources(expected)
+
+
 async def test_common_config_validates_against_registered_manifest(plugin):
     manifest = plugin.host.registrations[0].manifest
     assert manifest.name == "pushikoo-processer-re"
@@ -54,7 +98,6 @@ async def test_common_terminate(plugin, phrase):
         "对本次抽奖进行\n监督，结果公正有效",
         "**对本次抽奖**进行监督，结果公正有效",
         "**对本次抽奖**\n**进行监督**，结果公正有效",
-        "[@公证员](https://example.org/user)对本次[抽奖](https://example.org/post)进行监督，结果公正有效",
         "对本次`抽奖`进行监督，结果公正有效",
     ],
 )
@@ -72,10 +115,13 @@ async def test_terminate_matches_title_and_body_together(plugin):
     assert result["result"] == "drop"
 
 
-async def test_terminate_ignores_link_destination_and_entire_image(plugin):
+async def test_terminate_ignores_links_and_entire_image(plugin):
     key = plugin.host.add_file(b"image", "image/png")
     files = {key: {**plugin.host.info(key), "width": 1, "height": 1}}
-    body = f"[详情](https://example.org/post) ![创作征集活动](pushikoo://files/{key})"
+    body = (
+        "[创作征集活动](https://example.org/post) "
+        f"![创作征集活动](pushikoo://files/{key})"
+    )
     rules = [
         *COMMON["rules"],
         {"find": "example|pushikoo", "process": {"type": "terminate"}},
@@ -88,7 +134,7 @@ async def test_terminate_ignores_link_destination_and_entire_image(plugin):
     "body", ["创作\n\n征集活动", "创作  \n征集活动", "普通公告 <https://example.org>"]
 )
 async def test_common_passes_unmatched_message_unchanged(plugin, body):
-    result = await process(plugin, COMMON, body, author={"name": "创作征集活动"})
+    result = await process(plugin, COMMON, body, author={"name": "发布者"})
     assert result["result"] == "message"
     assert result["message"]["body"] == body
     assert result["message"]["title"] is None
@@ -96,6 +142,13 @@ async def test_common_passes_unmatched_message_unchanged(plugin, body):
 
 async def test_common_drops_on_plain_title(plugin):
     result = await process(plugin, COMMON, "通知", title="本期创作征集活动")
+    assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
+
+
+async def test_common_drops_on_plain_author(plugin):
+    result = await process(
+        plugin, COMMON, "通知", author={"id": "author", "name": "创作征集活动"}
+    )
     assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
 
 
@@ -124,7 +177,11 @@ async def test_ordered_replacements_and_metadata(plugin):
     )
     message = result["message"]
     assert to_text(message.pop("body")) == "dig category dig"
-    assert message == {**metadata, "title": "dig"}
+    assert message == {
+        **metadata,
+        "title": "dig",
+        "author": {"id": "cat", "name": "dig"},
+    }
 
 
 async def test_terminate_sees_replacement_and_reports_pattern(plugin):
@@ -160,7 +217,7 @@ async def test_later_replace_cannot_prevent_terminate(plugin):
     assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
 
 
-async def test_link_label_changes_but_destinations_images_and_code_do_not(plugin):
+async def test_links_images_and_code_do_not_change(plugin):
     key = plugin.host.add_file(b"image", "image/png")
     files = {key: {**plugin.host.info(key), "width": 1, "height": 1}}
     image = f"![cat](pushikoo://files/{key})"
@@ -172,7 +229,7 @@ async def test_link_label_changes_but_destinations_images_and_code_do_not(plugin
         f"[cat](https://example.org/cat) {protected}",
         files=files,
     )
-    assert result["message"]["body"] == f"[dog](https://example.org/cat) {protected}"
+    assert result["message"]["body"] == f"[cat](https://example.org/cat) {protected}"
 
 
 async def test_empty_config_is_noop(plugin):

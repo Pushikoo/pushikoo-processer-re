@@ -20,5 +20,5 @@ class Rule(BaseModel):
 class InstanceConfig(BaseModel):
     rules: list[Rule] = Field(
         default_factory=list,
-        description="按顺序执行：在标题和正文纯文本上判断丢弃，按文字节点写回替换",
+        description="按顺序执行：在标题、正文和作者文字上判断丢弃并替换，链接和图片不变",
     )
