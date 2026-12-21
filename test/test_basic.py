@@ -1,12 +1,15 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
+from pushikoo_sdk import Message
 from pushikoo_sdk.markdown import Image, escape, split_images, to_html, to_text
 from pushikoo_sdk.testing import plugin_client
 
 from pushikoo_processer_re import RegexProcesser
+from pushikoo_processer_re.main import _footer_text
 
 COMMON = {
     "rules": [
@@ -109,8 +112,8 @@ async def test_common_terminate_across_markdown_boundaries(plugin, body):
     }
 
 
-async def test_terminate_matches_title_and_body_together(plugin):
-    rules = [{"find": r"^通知\n创作征集活动$", "process": {"type": "terminate"}}]
+async def test_terminate_matches_title_body_and_footer_together(plugin):
+    rules = [{"find": r"^通知\n创作征集活动\n12:00$", "process": {"type": "terminate"}}]
     result = await process(plugin, {"rules": rules}, "创作**征集**活动", title="通知")
     assert result["result"] == "drop"
 
@@ -150,6 +153,47 @@ async def test_common_drops_on_plain_author(plugin):
         plugin, COMMON, "通知", author={"id": "author", "name": "创作征集活动"}
     )
     assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
+
+
+@pytest.mark.parametrize(
+    ("find", "metadata"),
+    [
+        (r"(?m)^20:34$", {"ts": "2026-12-21T20:34:00+08:00"}),
+        (
+            r"https://example\.org/only-in-footer",
+            {"urls": ["https://example.org/only-in-footer"]},
+        ),
+    ],
+)
+async def test_terminate_matches_only_template_footer_text(plugin, find, metadata):
+    rules = [{"find": find, "process": {"type": "terminate"}}]
+    result = await process(plugin, {"rules": rules}, "普通正文", **metadata)
+    assert result == {"result": "drop", "reason": f"命中规则：{find}"}
+
+
+def test_template_footer_uses_context_timezone():
+    message = Message(
+        source_id="post",
+        ts="2026-12-21T12:34:00Z",
+        body="普通正文",
+        author={"name": "作者"},
+        urls=["https://example.org/post"],
+    )
+    ctx = SimpleNamespace(timezone="Asia/Shanghai")
+    assert _footer_text(ctx, message) == ("作者 · 20:34\nhttps://example.org/post")
+
+
+async def test_replace_does_not_modify_structured_footer_fields(plugin):
+    rules = [replace(r"12:00|example\.org", "changed")]
+    result = await process(
+        plugin,
+        {"rules": rules},
+        "普通正文",
+        urls=["https://example.org/post"],
+    )
+    message = result["message"]
+    assert message["ts"] == MESSAGE["ts"]
+    assert message["urls"] == ["https://example.org/post"]
 
 
 async def test_decoded_text_and_literal_replacement(plugin):

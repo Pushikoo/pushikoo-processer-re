@@ -1,5 +1,6 @@
 import re
 from importlib.metadata import version
+from zoneinfo import ZoneInfo
 
 from pushikoo_sdk import ActionRequired, Dropped, Message, Processer, create_app
 from pushikoo_sdk.context import CallContext
@@ -47,10 +48,32 @@ def _body_text(source: str) -> str:
     return "".join(output).rstrip("\n")
 
 
-def _filter_text(message: Message) -> str:
+def _footer_text(
+    ctx: CallContext[EmptyConfig, InstanceConfig], message: Message
+) -> str:
+    timezone = getattr(ctx, "timezone", None)
+    zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
+    if zone is None:
+        zone = message.ts.tzinfo
     author = message.author.name if message.author else None
+    details = getattr(message, "details", ())
+    metadata = [author, message.ts.astimezone(zone).strftime("%H:%M"), *details]
+    lines = [" · ".join(value for value in metadata if value)]
+    lines.extend(url for url in message.urls if url)
+    return "\n".join(lines)
+
+
+def _filter_text(
+    ctx: CallContext[EmptyConfig, InstanceConfig], message: Message
+) -> str:
     return "\n".join(
-        part for part in (message.title, _body_text(message.body), author) if part
+        part
+        for part in (
+            message.title,
+            _body_text(message.body),
+            _footer_text(ctx, message),
+        )
+        if part
     )
 
 
@@ -106,7 +129,7 @@ class RegexProcesser(Processer):
 
         # Simulate preceding replacements in order, without changing the message.
         if last_terminate:
-            text = _filter_text(message)
+            text = _filter_text(ctx, message)
             for index, pattern, action in rules[:last_terminate]:
                 if isinstance(action, Replace):
                     text = _replace(index, pattern, action, text)

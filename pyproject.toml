@@ -8,7 +8,11 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Operating System :: OS Independent",
 ]
-dependencies = ["pushikoo-sdk[server]>=0.1,<0.2", "pydantic>=2.11,<3"]
+dependencies = [
+  "pushikoo-sdk[server]>=0.1,<0.2",
+  "pydantic>=2.11,<3",
+  "tzdata>=2025.2",
+]
 description = "A regex-based text processer for Pushikoo with configurable find/replace and terminal rules."
 name = "pushikoo-processer-re"
 readme = "README.md"
