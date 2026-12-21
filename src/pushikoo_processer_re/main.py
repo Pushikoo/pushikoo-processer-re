@@ -1,104 +1,70 @@
 import re
+from importlib.metadata import version
 
-from loguru import logger
-from pushikoo_interface import (
-    Processer,
-    Struct,
-    TerminateFlowException,
-)
-from pushikoo_interface.structure import StructText
+from pushikoo_sdk import ActionRequired, Dropped, Message, Processer, create_app
+from pushikoo_sdk.context import CallContext
+from pushikoo_sdk.markdown import map_text
+from pushikoo_sdk.plugin import EmptyConfig
 
-from pushikoo_processer_re.config import (
-    AdapterConfig,
-    InstanceConfig,
-    Rule,
-    Terminate,
-    Replace,
-)
+from .config import InstanceConfig, Terminate
 
 
-class RegexProcesser(
-    Processer[
-        AdapterConfig,
-        InstanceConfig,
-    ]
-):
-    """
-    A regex-based text processer.
+class _Drop(Exception):
+    """Stop map_text at the first matching terminate rule."""
 
-    This processer applies a list of regex rules to text content in order.
-    Each rule can either:
-    - Terminate: Terminate the flow when the pattern is found
-    - Replace: Replace all matches with a specified string
-    """
 
-    def __init__(self) -> None:
-        logger.debug(f"{self.adapter_name}.{self.identifier} initialized")
+class RegexProcesser(Processer):
+    name = "pushikoo-processer-re"
+    version = version(name)
+    instance_config_model = InstanceConfig
 
-    def _get_compiled_rules(self) -> list[tuple[re.Pattern[str], Rule]]:
-        """
-        Get compiled regex patterns, recompiling if config has changed.
-        Supports hot-reloading of configuration.
-        """
-        current_rules = self.instance_config.rules
-        _compiled_rules = []
+    def process(
+        self, ctx: CallContext[EmptyConfig, InstanceConfig], message: Message
+    ) -> Message | Dropped:
+        if not ctx.instance_config.rules:
+            return message
 
-        for rule in current_rules:
+        rules = []
+        for index, rule in enumerate(ctx.instance_config.rules, 1):
             try:
-                pattern = re.compile(rule.find)
-                _compiled_rules.append((pattern, rule))
-                logger.debug(f"Compiled regex pattern: {rule.find}")
-            except re.error as e:
-                logger.error(f"Invalid regex pattern '{rule.find}': {e}")
-                raise ValueError(f"Invalid regex pattern '{rule.find}': {e}")
+                rules.append((re.compile(rule.find), rule.process))
+            except (re.error, OverflowError, RecursionError) as exc:
+                raise ActionRequired(
+                    f"第 {index} 条规则的正则表达式无效：{exc}"
+                ) from exc
 
-        return _compiled_rules
+        def apply(text: str) -> str:
+            for index, (pattern, action) in enumerate(rules, 1):
+                if not pattern.search(text):
+                    continue
+                if isinstance(action, Terminate):
+                    raise _Drop(pattern.pattern)
+                try:
+                    text = pattern.sub(action.replace, text)
+                except (re.error, IndexError) as exc:
+                    raise ActionRequired(
+                        f"第 {index} 条规则的替换文本无效：{exc}"
+                    ) from exc
+            return text
 
-    def _process_text(self, text: str) -> str:
-        """
-        Apply all rules to a text string.
+        # map_text also serializes the Markdown. Keep the original bytes when
+        # no body text changed (in particular for filter-only instances).
+        body_changed = False
 
-        Args:
-            text: The input text to process
+        def transform(text: str) -> str:
+            nonlocal body_changed
+            result = apply(text)
+            body_changed |= result != text
+            return result
 
-        Returns:
-            The processed text after applying all replacement rules
+        try:
+            title = apply(message.title) if message.title is not None else None
+            body = map_text(message.body, transform)
+        except _Drop as match:
+            return Dropped(reason=f"命中规则：{match}")
+        return message.model_copy(
+            update={"title": title, "body": body if body_changed else message.body}
+        )
 
-        Raises:
-            TerminateFlowException: If a Terminate rule matches
-        """
-        compiled_rules = self._get_compiled_rules()
 
-        for pattern, rule in compiled_rules:
-            if pattern.search(text):
-                if isinstance(rule.process, Terminate):
-                    logger.debug(f"Terminate rule matched: {rule.find}")
-                    raise TerminateFlowException(
-                        f"Matched terminate pattern: {rule.find}"
-                    )
-                elif isinstance(rule.process, Replace):
-                    text = pattern.sub(rule.process.replace, text)
-                    logger.debug(
-                        f"Replaced pattern '{rule.find}' with '{rule.process.replace}'"
-                    )
-        return text
-
-    def process(self, content: Struct) -> Struct:
-        """
-        Process the content by applying regex rules to all text elements.
-
-        Only StructText and StructTitle elements are processed.
-        Image and URL elements are passed through unchanged.
-
-        Args:
-            content: The input Struct containing content blocks
-
-        Returns:
-            The modified Struct with processed text content
-        """
-        for item in content.content:
-            if isinstance(item, StructText):
-                item.text = self._process_text(item.text)
-            # StructImage and StructURL are not text-based, skip them
-
-        return content
+app = create_app(RegexProcesser())

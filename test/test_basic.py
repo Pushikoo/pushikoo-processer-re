@@ -1,173 +1,133 @@
-from pathlib import Path
-
 import pytest
-from pushikoo_interface import (
-    Processer,
-    get_adapter_test_env,
-    Struct,
-)
-from pushikoo_interface.structure import StructText, StructTitle
+from jsonschema import Draft202012Validator
+from pushikoo_sdk.markdown import escape, to_html, to_text
+from pushikoo_sdk.testing import plugin_client
 
-from pushikoo_processer_re.config import InstanceConfig
+from pushikoo_processer_re import RegexProcesser
+
+COMMON = {
+    "rules": [
+        {"find": "对本次抽奖进行监督，结果公正有效", "process": {"type": "terminate"}},
+        {"find": "创作征集活动", "process": {"type": "terminate"}},
+    ]
+}
+MESSAGE = {"source_id": "post", "ts": "2026-12-21T12:00:00Z"}
 
 
-def test_replace_rule():
-    """Test replace rule processing."""
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {
-                "rules": [
-                    {"find": r"foo", "process": {"type": "replace", "replace": "bar"}}
-                ]
-            }
-        ),
+@pytest.fixture
+async def plugin():
+    async with plugin_client(RegexProcesser()) as client:
+        yield client
+
+
+async def process(plugin, config, body, *, files=None, **metadata):
+    response = await plugin.call(
+        "/processer/process",
+        context={"instance_config": config, "files": files or {}},
+        message={**MESSAGE, "body": body, **metadata},
     )
-    ProcesserClass: type[Processer]
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    processed = processer.process(
-        content=Struct(content=[StructText(text="hello foo world")])
+    response.raise_for_status()
+    return response.json()
+
+
+def replace(find, replacement):
+    return {"find": find, "process": {"type": "replace", "replace": replacement}}
+
+
+async def test_common_config_validates_against_registered_manifest(plugin):
+    manifest = plugin.host.registrations[0].manifest
+    assert manifest.name == "pushikoo-processer-re"
+    assert manifest.role == "processer"
+    Draft202012Validator(manifest.config_schema).validate({})
+    Draft202012Validator(manifest.instance_config_schema).validate(COMMON)
+
+
+@pytest.mark.parametrize("phrase", ["对本次抽奖进行监督，结果公正有效", "创作征集活动"])
+async def test_common_terminate(plugin, phrase):
+    result = await process(plugin, COMMON, f"公告：**本期{phrase}。**")
+    assert result == {"result": "drop", "reason": f"命中规则：{phrase}"}
+
+
+async def test_common_passes_unmatched_message_unchanged(plugin):
+    body = "创作**征集**活动 <https://example.org> `创作征集活动`"
+    result = await process(plugin, COMMON, body, author={"name": "创作征集活动"})
+    assert result["result"] == "message"
+    assert result["message"]["body"] == body
+    assert result["message"]["title"] is None
+
+
+async def test_common_drops_on_plain_title(plugin):
+    result = await process(plugin, COMMON, "通知", title="本期创作征集活动")
+    assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
+
+
+async def test_decoded_text_and_literal_replacement(plugin):
+    rules = [replace(r"\*活动\* & (\d+)", r"[\1](https://example.org) **文字**")]
+    result = await process(
+        plugin, {"rules": rules}, escape("*活动* & 42"), title="*活动* & 42"
     )
-    assert processed.content[0].text == "hello bar world"
+    message = result["message"]
+    expected = "[42](https://example.org) **文字**"
+    assert message["title"] == expected
+    assert to_html(message["body"]).strip() == f"<p>{expected}</p>"
 
 
-def test_multiple_replace_rules():
-    """Test multiple replace rules applied in order."""
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {
-                "rules": [
-                    {
-                        "find": r"foo",
-                        "process": {"type": "replace", "replace": "bar"},
-                    },
-                    {
-                        "find": r"hello",
-                        "process": {"type": "replace", "replace": "hi"},
-                    },
-                ]
-            }
-        ),
+async def test_ordered_replacements_and_metadata(plugin):
+    rules = [replace(r"\bcat\b", "dog"), replace(r"(?<=d)o(?=g)", "i")]
+    metadata = {
+        **MESSAGE,
+        "source_id": "cat",
+        "author": {"id": "cat", "name": "cat"},
+        "urls": ["https://example.org/cat"],
+        "extra": {"region": "cat"},
+    }
+    result = await process(
+        plugin, {"rules": rules}, "cat category cat", title="cat", **metadata
     )
-    ProcesserClass: type[Processer]
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    processed = processer.process(
-        content=Struct(content=[StructText(text="hello foo world")])
+    message = result["message"]
+    assert to_text(message.pop("body")) == "dig category dig"
+    assert message == {**metadata, "title": "dig"}
+
+
+async def test_terminate_sees_replacement_and_reports_pattern(plugin):
+    rules = [
+        replace("foo", "bar"),
+        {"find": "ba[rz]", "process": {"type": "terminate"}},
+        replace("bar", "foo"),
+    ]
+    result = await process(plugin, {"rules": rules}, "foo")
+    assert result == {"result": "drop", "reason": "命中规则：ba[rz]"}
+
+
+async def test_link_label_changes_but_destinations_images_and_code_do_not(plugin):
+    key = plugin.host.add_file(b"image", "image/png")
+    files = {key: {**plugin.host.info(key), "width": 1, "height": 1}}
+    image = f"![cat](pushikoo://files/{key})"
+    protected = f"{image} `cat`\n\n```text\ncat\n```\n"
+    rules = [replace("cat|pushikoo", "dog")]
+    result = await process(
+        plugin,
+        {"rules": rules},
+        f"[cat](https://example.org/cat) {protected}",
+        files=files,
     )
-    assert processed.content[0].text == "hi bar world"
+    assert result["message"]["body"] == f"[dog](https://example.org/cat) {protected}"
 
 
-def test_terminate_rule():
-    """Test terminate rule raises exception."""
-    from pushikoo_interface import TerminateFlowException
+async def test_empty_config_is_noop(plugin):
+    result = await process(plugin, {}, "hello")
+    assert result["message"]["body"] == "hello"
 
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {"rules": [{"find": r"STOP", "process": {"type": "terminate"}}]}
-        ),
+
+@pytest.mark.parametrize("rule", [replace("[", "x"), replace("x", r"\2")])
+async def test_invalid_rule_requires_correction(plugin, rule):
+    response = await plugin.call(
+        "/processer/process",
+        context={"instance_config": {"rules": [rule]}},
+        message={**MESSAGE, "body": "x"},
     )
-    ProcesserClass: type[Processer]
-
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    with pytest.raises(TerminateFlowException):
-        processer.process(
-            content=Struct(content=[StructText(text="This should STOP here")]),
-        )
-
-
-def test_invalid_regex_pattern_raises_value_error():
-    """Ensure invalid regex patterns propagate a ValueError."""
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {"rules": [{"find": "[", "process": {"type": "replace", "replace": "x"}}]}
-        ),
-    )
-    ProcesserClass: type[Processer]
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    with pytest.raises(ValueError, match="Invalid regex pattern"):
-        processer.process(
-            content=Struct(content=[StructText(text="trigger invalid regex")])
-        )
-
-
-def test_regex_word_boundary():
-    """Test regex with word boundary."""
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {
-                "rules": [
-                    {
-                        "find": r"\bcat\b",
-                        "process": {"type": "replace", "replace": "dog"},
-                    }
-                ]
-            }
-        ),
-    )
-    ProcesserClass: type[Processer]
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    processed = processer.process(
-        content=Struct(content=[StructText(text="cat category concatenate")])
-    )
-    # Only standalone "cat" should be replaced, not "category" or "concatenate"
-    assert processed.content[0].text == "dog category concatenate"
-
-
-def test_title_processing():
-    """Test that StructTitle is also processed."""
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {
-                "rules": [
-                    {
-                        "find": r"old",
-                        "process": {"type": "replace", "replace": "new"},
-                    }
-                ]
-            }
-        ),
-    )
-    ProcesserClass: type[Processer]
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    processed = processer.process(
-        content=Struct(content=[StructTitle(text="old title")])
-    )
-    assert processed.content[0].text == "new title"
-
-
-def test_complex_lookaround_matching():
-    """Test lookahead/lookbehind replacements across multiple struct entries."""
-    ProcesserClass, CtxClass = get_adapter_test_env(
-        Path(__file__).parents[1] / "pyproject.toml",
-        adapter_instance_config=InstanceConfig.model_validate(
-            {
-                "rules": [
-                    {
-                        "find": r"(?<=foo)bar",
-                        "process": {"type": "replace", "replace": "BAZ"},
-                    },
-                    {
-                        "find": r"cat(?=dog)",
-                        "process": {"type": "replace", "replace": "cat-"},
-                    },
-                ]
-            }
-        ),
-    )
-    ProcesserClass: type[Processer]
-    processer = ProcesserClass.create(identifier="test", ctx=CtxClass())
-    processed = processer.process(
-        content=Struct(
-            content=[
-                StructText(text="foobar123 catdog"),
-                StructTitle(text="catdogfoobar"),
-            ]
-        )
-    )
-    assert processed.content[0].text == "fooBAZ123 cat-dog"
-    assert processed.content[1].text == "cat-dogfooBAZ"
+    assert response.status_code == 400
+    error = response.json()
+    assert error["code"] == "action_required"
+    assert error["retryable"] is False
+    assert "第 1 条规则" in error["message"]
