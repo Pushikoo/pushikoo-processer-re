@@ -48,8 +48,46 @@ async def test_common_terminate(plugin, phrase):
     assert result == {"result": "drop", "reason": f"命中规则：{phrase}"}
 
 
-async def test_common_passes_unmatched_message_unchanged(plugin):
-    body = "创作**征集**活动 <https://example.org> `创作征集活动`"
+@pytest.mark.parametrize(
+    "body",
+    [
+        "对本次抽奖进行\n监督，结果公正有效",
+        "**对本次抽奖**进行监督，结果公正有效",
+        "**对本次抽奖**\n**进行监督**，结果公正有效",
+        "[@公证员](https://example.org/user)对本次[抽奖](https://example.org/post)进行监督，结果公正有效",
+        "对本次`抽奖`进行监督，结果公正有效",
+    ],
+)
+async def test_common_terminate_across_markdown_boundaries(plugin, body):
+    result = await process(plugin, COMMON, body)
+    assert result == {
+        "result": "drop",
+        "reason": "命中规则：对本次抽奖进行监督，结果公正有效",
+    }
+
+
+async def test_terminate_matches_title_and_body_together(plugin):
+    rules = [{"find": r"^通知\n创作征集活动$", "process": {"type": "terminate"}}]
+    result = await process(plugin, {"rules": rules}, "创作**征集**活动", title="通知")
+    assert result["result"] == "drop"
+
+
+async def test_terminate_ignores_link_destination_and_entire_image(plugin):
+    key = plugin.host.add_file(b"image", "image/png")
+    files = {key: {**plugin.host.info(key), "width": 1, "height": 1}}
+    body = f"[详情](https://example.org/post) ![创作征集活动](pushikoo://files/{key})"
+    rules = [
+        *COMMON["rules"],
+        {"find": "example|pushikoo", "process": {"type": "terminate"}},
+    ]
+    result = await process(plugin, {"rules": rules}, body, files=files)
+    assert result["message"]["body"] == body
+
+
+@pytest.mark.parametrize(
+    "body", ["创作\n\n征集活动", "创作  \n征集活动", "普通公告 <https://example.org>"]
+)
+async def test_common_passes_unmatched_message_unchanged(plugin, body):
     result = await process(plugin, COMMON, body, author={"name": "创作征集活动"})
     assert result["result"] == "message"
     assert result["message"]["body"] == body
@@ -97,6 +135,29 @@ async def test_terminate_sees_replacement_and_reports_pattern(plugin):
     ]
     result = await process(plugin, {"rules": rules}, "foo")
     assert result == {"result": "drop", "reason": "命中规则：ba[rz]"}
+
+
+async def test_prior_replace_can_prevent_terminate(plugin):
+    rules = [replace("征集", "展示"), *COMMON["rules"]]
+    result = await process(plugin, {"rules": rules}, "创作**征集**活动")
+    assert result["message"]["body"].strip() == "创作**展示**活动"
+
+
+async def test_simulated_replace_can_cross_formatting_but_output_cannot(plugin):
+    body = "创作**征集**活动"
+    rules = [replace("创作征集活动", "抽奖")]
+    passed = await process(plugin, {"rules": rules}, body)
+    assert passed["message"]["body"] == body
+
+    rules.append({"find": "抽奖", "process": {"type": "terminate"}})
+    dropped = await process(plugin, {"rules": rules}, body)
+    assert dropped == {"result": "drop", "reason": "命中规则：抽奖"}
+
+
+async def test_later_replace_cannot_prevent_terminate(plugin):
+    rules = [*COMMON["rules"], replace("征集", "展示")]
+    result = await process(plugin, {"rules": rules}, "创作**征集**活动")
+    assert result == {"result": "drop", "reason": "命中规则：创作征集活动"}
 
 
 async def test_link_label_changes_but_destinations_images_and_code_do_not(plugin):
