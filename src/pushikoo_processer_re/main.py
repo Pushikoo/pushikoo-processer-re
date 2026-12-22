@@ -51,13 +51,9 @@ def _body_text(source: str) -> str:
 def _footer_text(
     ctx: CallContext[EmptyConfig, InstanceConfig], message: Message
 ) -> str:
-    timezone = getattr(ctx, "timezone", None)
-    zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
-    if zone is None:
-        zone = message.ts.tzinfo
+    zone = ZoneInfo(ctx.timezone)
     author = message.author.name if message.author else None
-    details = getattr(message, "details", ())
-    metadata = [author, message.ts.astimezone(zone).strftime("%H:%M"), *details]
+    metadata = [author, message.ts.astimezone(zone).strftime("%H:%M"), *message.details]
     lines = [" · ".join(value for value in metadata if value)]
     lines.extend(url for url in message.urls if url)
     return "\n".join(lines)

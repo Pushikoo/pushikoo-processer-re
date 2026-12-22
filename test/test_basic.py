@@ -29,10 +29,14 @@ async def plugin():
         yield client
 
 
-async def process(plugin, config, body, *, files=None, **metadata):
+async def process(plugin, config, body, *, files=None, timezone="UTC", **metadata):
     response = await plugin.call(
         "/processer/process",
-        context={"instance_config": config, "files": files or {}},
+        context={
+            "instance_config": config,
+            "files": files or {},
+            "timezone": timezone,
+        },
         message={**MESSAGE, "body": body, **metadata},
     )
     response.raise_for_status()
@@ -156,18 +160,32 @@ async def test_common_drops_on_plain_author(plugin):
 
 
 @pytest.mark.parametrize(
-    ("find", "metadata"),
+    ("find", "metadata", "timezone"),
     [
-        (r"(?m)^20:34$", {"ts": "2026-12-21T20:34:00+08:00"}),
+        (
+            r"(?m)^20:34$",
+            {"ts": "2026-12-21T12:34:00Z"},
+            "Asia/Shanghai",
+        ),
+        (
+            r"(?m)^12:00 · 上海$",
+            {"details": ["上海"]},
+            "UTC",
+        ),
         (
             r"https://example\.org/only-in-footer",
             {"urls": ["https://example.org/only-in-footer"]},
+            "UTC",
         ),
     ],
 )
-async def test_terminate_matches_only_template_footer_text(plugin, find, metadata):
+async def test_terminate_matches_only_template_footer_text(
+    plugin, find, metadata, timezone
+):
     rules = [{"find": find, "process": {"type": "terminate"}}]
-    result = await process(plugin, {"rules": rules}, "普通正文", **metadata)
+    result = await process(
+        plugin, {"rules": rules}, "普通正文", timezone=timezone, **metadata
+    )
     assert result == {"result": "drop", "reason": f"命中规则：{find}"}
 
 
@@ -225,6 +243,7 @@ async def test_ordered_replacements_and_metadata(plugin):
         **metadata,
         "title": "dig",
         "author": {"id": "cat", "name": "dig"},
+        "details": [],
     }
 
 

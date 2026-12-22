@@ -1,6 +1,6 @@
 # pushikoo-processer-re
 
-Pushikoo HTTP 协议 1 的正则处理插件。在流程的 getter 和 pusher 之间添加实例，替换文字或丢弃整条消息。
+Pushikoo HTTP 协议 1.0.0 的正则处理插件。在流程的 getter 和 pusher 之间添加实例，替换文字或丢弃整条消息。
 
 ## 部署
 
@@ -32,7 +32,7 @@ services:
 }
 ```
 
-规则的终止判断尽量复现旧版 Template.v1 的完整文字视图：标题、正文，以及尾部的“作者 · `%H:%M` 时间 · details 各项”，随后逐行追加原文 URL。时间优先使用调用 context 的时区；当前 SDK 0.1.5 尚未暴露该字段时，回退到消息时间自带的时区。当前 SDK 也尚无 `Message.details`，暂按空列表处理，等 SDK 0.3.0 后接上。
+规则的终止判断尽量复现旧版 Template.v1 的完整文字视图：标题、正文，以及尾部的“作者 · `%H:%M` 时间 · details 各项”，随后逐行追加原文 URL。时间按调用 context 的时区（主程序系统设置）换算，details 取自 `Message.details`。
 
 `find` 使用 Python `re` 正则，按解码后的原文写，无需考虑 Markdown 转义。正文中的 Markdown 链接（包括显示文字和目标）、图片（包括说明）不参与正文匹配；`message.urls` 则会按旧模板作为尾部普通文字参与终止判断。正文中的普通文字 URL 也仍属于文字。
 
@@ -61,4 +61,4 @@ uv run --locked ruff format --check
 docker build -t pushikoo-processer-re:local .
 ```
 
-推送 `rewrite` 后，CI 调用 [SDK 镜像工作流](https://github.com/Pushikoo/pushikoo-sdk-python/blob/v0.1.1/.github/workflows/plugin-image.yml)，通过[协议一致性检查](https://github.com/Pushikoo/Pushikoo/tree/rewrite/protocol)后发布到 GHCR。
+推送 `rewrite` 后，CI 调用 [SDK 镜像工作流](https://github.com/Pushikoo/pushikoo-sdk-python/blob/v0.3.0/.github/workflows/plugin-image.yml)，通过[协议一致性检查](https://github.com/Pushikoo/Pushikoo/tree/rewrite/protocol)后发布到 GHCR。

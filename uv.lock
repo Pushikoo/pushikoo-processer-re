@@ -278,7 +278,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pushikoo-sdk", extras = ["server"], specifier = ">=0.1,<0.2" },
+    { name = "pushikoo-sdk", extras = ["server"], specifier = ">=0.3,<0.4" },
     { name = "pydantic", specifier = ">=2.11,<3" },
     { name = "tzdata", specifier = ">=2025.2" },
 ]
@@ -293,7 +293,7 @@ dev = [
 
 [[package]]
 name = "pushikoo-sdk"
-version = "0.1.5"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "markdown-it-py" },
@@ -301,17 +301,21 @@ dependencies = [
     { name = "mdformat-gfm" },
     { name = "mdit-py-plugins" },
     { name = "pydantic" },
+    { name = "semver" },
+    { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/27/894d984e0d758eb6560583f31c4b910e39822c92a2ed7c96355a97b40be5/pushikoo_sdk-0.1.5.tar.gz", hash = "sha256:8196e1927812bd05fc6251a8aba684277f6b2e0805ef71b1952eb58f746b6c98", size = 34360, upload-time = "2026-12-21T15:47:20.56Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ff/c2/4b1578318c514ee92dd017f6e450a9ac7deb59b6eb6c9bcb8abaca8e63c3/pushikoo_sdk-0.3.0.tar.gz", hash = "sha256:af3e65d9f310081bca34e9675e705445d2c2d30469681b249ee1bcd7cdee09ee", size = 38867, upload-time = "2026-12-22T00:22:54.306Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/31/5d/806a3b8a4b3ee2c1b25923fb0c5579e6f14a57026f1daa1eb7d057b9e609/pushikoo_sdk-0.1.5-py3-none-any.whl", hash = "sha256:0bb52a216c7ce2df32e73e2183bb83623ca3c8ca734ddabb282806f88a0d90ae", size = 39602, upload-time = "2026-12-21T15:47:19.518Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/ba/c955d4b537c56e157e6372c572b67d469b4e4b1bc429cb08a4f85c73df2a/pushikoo_sdk-0.3.0-py3-none-any.whl", hash = "sha256:338d8bb242a706931245445e588f51bde437527cdaa7f3c248464d13fb43922b", size = 45091, upload-time = "2026-12-22T00:22:53.158Z" },
 ]
 
 [package.optional-dependencies]
 server = [
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "python-multipart" },
+    { name = "referencing" },
     { name = "uvicorn" },
 ]
 
@@ -594,6 +598,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f2/1c/d7b67ab43f30013b47c12b42d1acd354c195351a3f7a1d67f59e54227ede/ruff-0.14.10-py3-none-win32.whl", hash = "sha256:104c49fc7ab73f3f3a758039adea978869a918f31b73280db175b43a2d9b51d6", size = 13196187, upload-time = "2025-12-18T19:29:19.006Z" },
     { url = "https://files.pythonhosted.org/packages/fb/9c/896c862e13886fae2af961bef3e6312db9ebc6adc2b156fe95e615dee8c1/ruff-0.14.10-py3-none-win_amd64.whl", hash = "sha256:466297bd73638c6bdf06485683e812db1c00c7ac96d4ddd0294a338c62fdc154", size = 14661283, upload-time = "2025-12-18T19:29:30.16Z" },
     { url = "https://files.pythonhosted.org/packages/74/31/b0e29d572670dca3674eeee78e418f20bdf97fa8aa9ea71380885e175ca0/ruff-0.14.10-py3-none-win_arm64.whl", hash = "sha256:e51d046cf6dda98a4633b8a8a771451107413b0f07183b2bef03f075599e44e6", size = 13729839, upload-time = "2025-12-18T19:28:48.636Z" },
+]
+
+[[package]]
+name = "semver"
+version = "3.2.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/06/bef2db55012e56fc92c0fa9dd29feb5f2af4936a0e171c54d30949ff47ce/semver-3.2.2.tar.gz", hash = "sha256:ac792a1e542488942e6f13c86a5357c32aa2563a7c5f40b05fd5ff6ef6049dc1", size = 294429, upload-time = "2026-12-16T14:05:55.538Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6c/35/c8d60280dd7da801808b151cb31ed01a5058f835582ea097dedc51ef92c2/semver-3.2.2-py3-none-any.whl", hash = "sha256:7ae23e812c4c274ddc842d5a4283b24d0da11418c2957ffb0c29220c4c36012c", size = 20355, upload-time = "2026-12-16T14:05:54.107Z" },
 ]
 
 [[package]]
