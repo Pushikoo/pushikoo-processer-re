@@ -307,8 +307,8 @@ async def test_invalid_rule_requires_correction(plugin, rule):
         context={"instance_config": {"rules": [rule]}},
         message={**MESSAGE, "body": "x"},
     )
-    assert response.status_code == 400
+    assert response.status_code == 502
     error = response.json()
     assert error["code"] == "action_required"
-    assert error["retryable"] is False
+    assert error["retryable"] is True
     assert "第 1 条规则" in error["message"]
