@@ -9,7 +9,7 @@ classifiers = [
   "Operating System :: OS Independent",
 ]
 dependencies = [
-  "pushikoo-sdk[server]>=0.3,<0.4",
+  "pushikoo-sdk[server]>=0.4,<0.5",
   "pydantic>=2.11,<3",
   "tzdata>=2025.2",
 ]
