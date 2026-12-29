@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from jsonschema import Draft202012Validator
 from pushikoo_sdk import Message
-from pushikoo_sdk.markdown import Image, escape, split_images, to_html, to_text
+from pushikoo_sdk.markdown import Image, escape, parser, split_images, to_text
 from pushikoo_sdk.testing import plugin_client
 
 from pushikoo_processer_re import RegexProcesser
@@ -102,9 +102,7 @@ async def test_common_terminate(plugin, phrase):
 @pytest.mark.parametrize(
     "body",
     [
-        "对本次抽奖进行\n监督，结果公正有效",
         "**对本次抽奖**进行监督，结果公正有效",
-        "**对本次抽奖**\n**进行监督**，结果公正有效",
         "对本次`抽奖`进行监督，结果公正有效",
     ],
 )
@@ -114,6 +112,26 @@ async def test_common_terminate_across_markdown_boundaries(plugin, body):
         "result": "drop",
         "reason": "命中规则：对本次抽奖进行监督，结果公正有效",
     }
+
+
+@pytest.mark.parametrize(
+    ("body", "text"),
+    [
+        ("一行\n二行", "一行 二行"),
+        ("一行\\\n二行", "一行\n二行"),
+        ("一段\n\n二段", "一段\n二段"),
+    ],
+)
+async def test_filter_text_follows_markdown_line_breaks(plugin, body, text):
+    rules = [{"find": f"^{text}\n12:00$", "process": {"type": "terminate"}}]
+    result = await process(plugin, {"rules": rules}, body)
+    assert result["result"] == "drop"
+
+
+async def test_newline_in_replacement_is_a_hard_break(plugin):
+    result = await process(plugin, {"rules": [replace("，", "\n")]}, "甲，乙")
+    assert result["message"]["body"] == "甲\\\n乙\n"
+    assert to_text(result["message"]["body"]) == "甲\n乙"
 
 
 async def test_terminate_matches_title_body_and_footer_together(plugin):
@@ -222,7 +240,7 @@ async def test_decoded_text_and_literal_replacement(plugin):
     message = result["message"]
     expected = "[42](https://example.org) **文字**"
     assert message["title"] == expected
-    assert to_html(message["body"]).strip() == f"<p>{expected}</p>"
+    assert parser().render(message["body"]).strip() == f"<p>{expected}</p>"
 
 
 async def test_ordered_replacements_and_metadata(plugin):

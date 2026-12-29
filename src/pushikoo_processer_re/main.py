@@ -2,9 +2,10 @@ import re
 from importlib.metadata import version
 from zoneinfo import ZoneInfo
 
+from markdown_it.token import Token
 from pushikoo_sdk import ActionRequired, Dropped, Message, Processer, create_app
 from pushikoo_sdk.context import CallContext
-from pushikoo_sdk.markdown import parser, rewrite, serialize
+from pushikoo_sdk.markdown import parser, serialize
 from pushikoo_sdk.plugin import EmptyConfig
 
 from .config import InstanceConfig, Replace, Terminate
@@ -13,9 +14,7 @@ from .config import InstanceConfig, Replace, Terminate
 def _body_text(source: str) -> str:
     """Return filter text without link or image contents.
 
-    Soft line wraps are joined, while explicit breaks and block boundaries are
-    retained. This is the same plain-text view used by the ordered drop pass,
-    except that legacy StructURL values remain opaque just like images.
+    A soft break is a space, a hard break and block boundaries are newlines.
     """
     output = []
 
@@ -23,7 +22,7 @@ def _body_text(source: str) -> str:
         if output and not output[-1].endswith("\n"):
             output.append("\n")
 
-    for block in rewrite(parser().parse(source), None, False):
+    for block in parser().parse(source):
         if block.type == "inline":
             link_depth = 0
             for item in block.children or ():
@@ -35,6 +34,8 @@ def _body_text(source: str) -> str:
                     continue
                 elif item.type in ("text", "code_inline"):
                     output.append(item.content)
+                elif item.type == "softbreak":
+                    output.append(" ")
                 elif item.type == "hardbreak":
                     output.append("\n")
                 elif item.type == "html_inline":
@@ -74,12 +75,16 @@ def _filter_text(
 
 
 def _map_text(source: str, transform) -> str:
-    """Transform decoded text while leaving links, images and code untouched."""
+    """Transform decoded text while leaving links, images and code untouched.
+
+    A newline in the replacement becomes a hard break.
+    """
     env = {}
-    tokens = rewrite(parser().parse(source, env), None, False)
+    tokens = parser().parse(source, env)
     for block in tokens:
         if block.type != "inline":
             continue
+        children = []
         link_depth = 0
         for item in block.children or ():
             if item.type == "link_open":
@@ -87,10 +92,15 @@ def _map_text(source: str, transform) -> str:
             elif item.type == "link_close":
                 link_depth -= 1
             elif not link_depth and item.type == "text" and item.content:
-                replacement = transform(item.content)
-                if replacement != item.content:
-                    item.content = replacement
-                    item.meta["literal"] = True
+                lines = transform(item.content).split("\n")
+                for index, line in enumerate(lines):
+                    if index:
+                        children.append(Token("hardbreak", "br", 0))
+                    if line:
+                        children.append(Token("text", "", 0, content=line))
+                continue
+            children.append(item)
+        block.children = children
     return serialize(tokens, env)
 
 
